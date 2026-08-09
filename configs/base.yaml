@@ -1,0 +1,135 @@
+# Base config for the knee MRI multi-label classifier.
+#
+# Column names below are CONFIRMED against the real competition files
+# (rsna-knee-abnormality-detection), downloaded via kagglehub on 2026-08-08.
+# Note the 12 label names use spaces (and one apostrophe: "Baker's"), not
+# underscores -- copied verbatim from train.csv's real header. synthetic.py
+# reads these names from config (never hardcodes them), so synthetic
+# fixtures automatically match.
+
+seed: 0
+
+paths:
+  # Heavy artifacts (raw DICOMs, processed caches, checkpoints, results, wandb)
+  # live outside the repo per project convention. Overridable via the
+  # KNEE_MRI_DATA_ROOT env var so the repo is portable across users/machines.
+  #
+  # Lives on node-local NVMe scratch (/scratch, 2TB free here vs. ~372GB tight
+  # headroom on the shared /data/user_data NFS quota) -- the RSNA dataset's
+  # ~650GB peak extraction footprint needs the room. This ties all SLURM jobs
+  # touching this data to node babel-t9-20 (see --nodelist in slurm/*.slurm);
+  # from another node it's reachable at /compute/babel-t9-20/jgibson2/... (the
+  # cross-mount replaces that node's /scratch root with /compute/<node>, it
+  # does not nest another /scratch/ underneath).
+  # (this cluster cross-mounts every node's /scratch to every other node).
+  # If that node is ever decommissioned, re-point this at /data and re-run
+  # scripts/download_data.py.
+  data_root: ${oc.env:KNEE_MRI_DATA_ROOT,/scratch/jgibson2/rsna_challenge}
+  raw_dir: ${paths.data_root}/raw               # train.csv, train_series.csv, DICOMs
+  processed_dir: ${paths.data_root}/processed    # cached slice embeddings, weak labels
+  checkpoint_dir: ${paths.data_root}/checkpoints
+  results_dir: ${paths.data_root}/results        # metrics, submissions, plots
+  cache_dir: ${paths.data_root}/cache            # HF hub cache, embedding cache
+  synthetic_dir: ${paths.data_root}/synthetic    # generated fake DICOM studies for testing
+
+  train_csv: train.csv                 # relative to raw_dir
+  train_series_csv: train_series.csv   # relative to raw_dir
+  sample_submission_csv: sample_submission.csv
+  dicom_root: train_series             # relative to raw_dir: <StudyUID>/<SeriesUID>/*.dcm
+
+series_csv:
+  study_col: StudyInstanceUID
+  series_col: SeriesInstanceUID
+  plane_col: Anatomical_Plane          # Sagittal | Coronal | Axial
+  fluid_sensitive_col: Fluid_Sensitive # 0/1
+  fat_suppression_col: Fat_Suppression # 0/1
+
+labels:
+  study_col: StudyInstanceUID
+  report_col: Report
+  # 12 canonical labels grouped by shared representation. Order within a group
+  # is the order used for the group's output logits.
+  groups:
+    ligament_meniscus:
+      - ACL
+      - MCL
+      - Medial Meniscus
+      - Lateral Meniscus
+    oa:
+      - Medial OA
+      - Lateral OA
+      - PF OA
+    fluid_inflammatory:
+      - Effusion
+      - Synovitis
+      - Baker's
+    trauma:
+      - Contusion
+      - Fracture
+
+view_routing:
+  planes: [Sagittal, Coronal, Axial]
+  # view_keys with fewer than this fraction of studies get pooled into a
+  # shared "other" LoRA/query bucket instead of getting their own adapter.
+  # Log the frequency table before trusting this -- see data/view_routing.py.
+  min_frequency_for_own_adapter: 0.02
+
+slices:
+  max_slices_per_series: 64      # uniform subsample if a series exceeds this
+  image_size: 224                # must match backbone patch grid assumptions
+  percentile_clip: [0.5, 99.5]
+  imagenet_mean: [0.485, 0.456, 0.406]
+  imagenet_std: [0.229, 0.224, 0.225]
+
+backbone:
+  name: facebook/dinov2-small     # swappable; e.g. facebook/dinov2-base
+  hidden_dim: 384                 # must match backbone's hidden size
+  freeze_base: true
+  # LoRA touches the patch embedding (the very first layer), so gradients
+  # must flow back through every subsequent frozen layer -- activation memory
+  # ends up close to full fine-tuning despite the tiny trainable param count.
+  # Gradient checkpointing recomputes activations during backward instead of
+  # storing them; combined with max_encode_batch below this is what keeps a
+  # study batch from OOMing a GPU (measured: 16 studies OOM'd a 48GB GPU
+  # without either of these). See docs/ARCHITECTURE.md.
+  gradient_checkpointing: true
+  max_encode_batch: 64            # max slices per single backbone forward call (chunked above this)
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.0
+  target_modules: [query, key, value, dense, projection]
+
+param_budget:
+  max_trainable_params: 5_000_000
+
+training:
+  studies_per_batch: 4            # variable slice/series counts -> small batch of studies
+  grad_accum_steps: 4
+  lr: 1.0e-3
+  weight_decay: 0.01
+  warmup_steps: 200
+  max_epochs: 30
+  n_folds: 5
+  val_fold: 0
+  num_workers: 4
+  early_stop_patience: 5
+  amp: true
+
+loss:
+  focal_gamma: 2.0
+  weak_label_weight: 0.4          # w_weak, only used once a label clears the agreement bar
+
+weak_labels:
+  model: claude-opus-5
+  agreement_f1_threshold: 0.85
+  max_concurrent_requests: 8
+
+wandb:
+  project: knee-mri-rsna
+  entity: null                   # default to the logged-in user/org
+  mode: online                    # online | offline | disabled
+
+efficiency:
+  log_per_study_latency: true

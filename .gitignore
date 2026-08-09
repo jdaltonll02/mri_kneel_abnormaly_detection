@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Env
+.venv/
+venv/
+
+# Data / checkpoints -- these live under /scratch/jgibson2/rsna_challenge/
+# (node-local, see docs/DATA.md), never in the repo, but ignore local
+# stragglers just in case.
+data/raw/
+data/processed/
+*.dcm
+*.ckpt
+*.pt
+*.pth
+checkpoints/
+results/
+wandb/
+outputs/
+
+# Run artifacts (plots/metrics/submissions) are intentionally written to
+# ./output/ in the repo per project convention -- these are analysis
+# outputs, not source, so still ignored by git.
+output/
+
+# Secrets
+.env
+*.key
+kaggle.json
+
+# SLURM logs
+slurm/logs/
+*.out
+*.err
+
+# OS / editor
+.DS_Store
+.vscode/
+*.swp

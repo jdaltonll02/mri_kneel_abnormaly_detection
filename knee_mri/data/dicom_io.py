@@ -1,0 +1,104 @@
+"""Robust DICOM decode + MRI-appropriate normalization.
+
+Multiple transfer syntaxes are in play across sites (uncompressed Explicit/
+Implicit VR LE, JPEG Lossless, JPEG 2000). pydicom dispatches to pylibjpeg /
+gdcm plugins for the compressed ones as long as they're importable -- we
+import them here purely for their side-effecting registration, and to fail
+loudly at startup rather than per-slice if a plugin is missing.
+"""
+import numpy as np
+import pydicom
+from pydicom.pixels import apply_voi_lut
+
+from knee_mri.utils.logging import get_logger
+
+try:
+    import pylibjpeg  # noqa: F401
+    import gdcm  # noqa: F401
+except ImportError as e:  # pragma: no cover
+    raise ImportError(
+        "pylibjpeg and/or python-gdcm are not installed -- some DICOM "
+        "transfer syntaxes (JPEG Lossless, JPEG2000) will fail to decode. "
+        "Install with: pip install pylibjpeg pylibjpeg-libjpeg "
+        "pylibjpeg-openjpeg python-gdcm"
+    ) from e
+
+log = get_logger(__name__)
+
+
+def read_dicom_pixel_array(path):
+    """Returns a 2D float32 array in native pixel units, or None on decode failure.
+
+    A single bad slice must never crash a whole-study read -- a code
+    competition submission that raises on one malformed DICOM scores zero.
+    """
+    try:
+        ds = pydicom.dcmread(path)
+        arr = ds.pixel_array.astype(np.float32)
+        if arr.ndim != 2:
+            # Some series pack multiple frames in one file; take the first.
+            arr = arr[0] if arr.ndim == 3 else arr.reshape(arr.shape[-2:])
+        try:
+            arr = apply_voi_lut(arr, ds).astype(np.float32)
+        except Exception:
+            slope = float(getattr(ds, "RescaleSlope", 1.0))
+            intercept = float(getattr(ds, "RescaleIntercept", 0.0))
+            arr = arr * slope + intercept
+        return arr
+    except Exception as e:
+        log.warning("Failed to decode DICOM %s: %s -- skipping slice", path, e)
+        return None
+
+
+def load_series_slices(dicom_paths, max_slices):
+    """Decode every slice in a series, uniformly subsampling if it exceeds
+    max_slices. Uniform subsampling (not first-N) avoids biasing toward one
+    end of the anatomy when a series runs long.
+
+    Returns list[np.ndarray] (2D float32 arrays), possibly shorter than
+    len(dicom_paths) if some slices failed to decode.
+    """
+    paths = sorted(dicom_paths)
+    if len(paths) > max_slices:
+        idx = np.round(np.linspace(0, len(paths) - 1, num=max_slices)).astype(int)
+        idx = sorted(set(idx.tolist()))
+        paths = [paths[i] for i in idx]
+
+    slices = []
+    for p in paths:
+        arr = read_dicom_pixel_array(p)
+        if arr is not None:
+            slices.append(arr)
+    return slices
+
+
+def compute_series_percentiles(slices, low, high):
+    """Percentile bounds computed over ALL pixels in the series (not per-slice) --
+    a per-series scale is right for MRI, which has no fixed HU-like scale.
+    """
+    stacked = np.concatenate([s.reshape(-1) for s in slices])
+    lo, hi = np.percentile(stacked, [low, high])
+    if hi <= lo:
+        hi = lo + 1e-6
+    return float(lo), float(hi)
+
+
+def normalize_slice(arr, lo, hi):
+    """Percentile-clip then rescale to [0, 1]."""
+    arr = np.clip(arr, lo, hi)
+    return ((arr - lo) / (hi - lo)).astype(np.float32)
+
+
+def slice_to_tensor(arr01, image_size, mean, std):
+    """[0,1] 2D array -> normalized (3, image_size, image_size) float32 tensor,
+    replicated to 3 channels and ImageNet-normalized to match FM pretraining.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    t = torch.from_numpy(arr01).unsqueeze(0).unsqueeze(0)  # (1,1,H,W)
+    t = F.interpolate(t, size=(image_size, image_size), mode="bilinear", align_corners=False)
+    t = t.squeeze(0).repeat(3, 1, 1)  # (3,H,W)
+    mean_t = torch.tensor(mean).view(3, 1, 1)
+    std_t = torch.tensor(std).view(3, 1, 1)
+    return (t - mean_t) / std_t

@@ -1,0 +1,26 @@
+# torch/torchvision are installed separately (see scripts/setup_env.sh) from
+# https://download.pytorch.org/whl/cu121 to guarantee a matched cu121 build --
+# installing them here via plain PyPI risks the mismatched torch/torchvision
+# pair (missing torchvision::nms op) found in the shared base conda env.
+transformers>=5.12
+accelerate
+peft>=0.20
+pydicom>=3.0
+pylibjpeg
+pylibjpeg-libjpeg
+pylibjpeg-openjpeg
+python-gdcm
+numpy
+pandas
+scikit-learn
+iterative-stratification
+pyyaml
+omegaconf
+tqdm
+Pillow
+wandb
+anthropic
+matplotlib
+pytest
+kaggle
+kagglehub
