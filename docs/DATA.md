@@ -173,8 +173,19 @@ whatever labels DataFrame it's given. `train.py` currently trains on
 richer merged DataFrame -- gold where available, weak where the label passed
 validation, otherwise missing -- with explicit `{label}__source` columns per
 (study, label) pair. To train on gold+weak labels, point `train.py` at that
-merged CSV instead of `train.csv` (not yet wired as a CLI flag -- see
-`README.md` for the manual steps).
+merged CSV instead of `train.csv`:
+`--override paths.train_csv=<abs path>/labels_with_weak.csv` (an absolute
+path overrides `raw_dir`).
+
+**Only 58 of the 4,407 studies in the real `train.csv` have gold labels**
+(checked 2026-09-24; the other 4,349 have a `Report` and all-NaN labels).
+Gold-only training therefore learns from ~45 studies per fold and validates
+on ~13 (MCL: 1 positive in fold-0 val), so weak labels from the reports are
+the main training signal, not an add-on. `train.py` drops studies with no
+usable label from both splits (they'd cost compute for zero gradient) and
+logs `val/weak_macro_auc` (AUC vs. weak labels on val studies) alongside the
+gold `val/macro_auc` -- noisier-to-trust but far larger. `test.csv` has only
+`StudyInstanceUID`: no reports at inference time.
 
 ## Getting real data
 

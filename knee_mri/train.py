@@ -57,6 +57,21 @@ def build_splits(train_df, cfg, labels):
     return train_df.iloc[train_idx][study_col].tolist(), train_df.iloc[val_idx][study_col].tolist()
 
 
+def studies_with_labels(labels_df, labels, study_col, source="any"):
+    """Study IDs with at least one usable label. source="gold" counts only gold
+    labels (a {lbl}__source column, if present, must say "gold"; plain
+    train.csv values are implicitly gold)."""
+    has = []
+    for lbl in labels:
+        present = labels_df[lbl].notna()
+        src_col = f"{lbl}__source"
+        if source == "gold" and src_col in labels_df.columns:
+            present &= labels_df[src_col] == "gold"
+        has.append(present)
+    mask = pd.concat(has, axis=1).any(axis=1)
+    return set(labels_df.loc[mask, study_col])
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH))
@@ -110,10 +125,19 @@ def main():
     # Deterministic given the same cfg.seed/inputs -- every rank computes an
     # identical split/adapter vocabulary independently, no broadcast needed.
     train_studies, val_studies = build_splits(train_df, cfg, labels)
+    # Only 58/4407 studies in the real train.csv have gold labels. A study with
+    # no usable label gets zero loss weight but still costs a full backbone
+    # forward+backward (a 28-min epoch that only ~45 studies learned from), and
+    # contributes nothing to validation -- drop those from both splits.
+    labeled = studies_with_labels(train_df, labels, cfg.labels.study_col)
+    n_gold_val = len(studies_with_labels(train_df, labels, cfg.labels.study_col, source="gold") & set(val_studies))
+    train_studies = [s for s in train_studies if s in labeled]
+    val_studies = [s for s in val_studies if s in labeled]
     if is_main:
         log.info(
-            "Split: %d train / %d val studies (fold %d/%d, seed %d)",
-            len(train_studies), len(val_studies), cfg.training.val_fold, cfg.training.n_folds, cfg.seed,
+            "Split: %d train / %d val studies with >=1 usable label (%d val studies with gold labels; "
+            "fold %d/%d, seed %d)",
+            len(train_studies), len(val_studies), n_gold_val, cfg.training.val_fold, cfg.training.n_folds, cfg.seed,
         )
 
     adapter_map, freq = resolve_adapter_groups(series_df, cfg)
@@ -347,13 +371,15 @@ def main():
             if is_main:
                 val_metrics = evaluate(raw_model, val_dl, labels, device)
                 log.info(
-                    "epoch %d | train_loss=%.4f | val macro_auc=%.4f | latency=%.3fs/study",
-                    epoch, train_loss_epoch, val_metrics["macro_auc"], val_metrics["mean_latency_sec_per_study"],
+                    "epoch %d | train_loss=%.4f | val macro_auc=%.4f (gold) weak_macro_auc=%.4f | latency=%.3fs/study",
+                    epoch, train_loss_epoch, val_metrics["macro_auc"], val_metrics["weak_macro_auc"],
+                    val_metrics["mean_latency_sec_per_study"],
                 )
                 run.log(
                     {
                         "val/macro_auc": val_metrics["macro_auc"],
                         "val/latency_sec_per_study": val_metrics["mean_latency_sec_per_study"],
+                        "val/weak_macro_auc": val_metrics["weak_macro_auc"],
                         **{f"val/auc_{lbl}": v for lbl, v in val_metrics["per_label_auc"].items()},
                         "epoch": epoch,
                     },
@@ -364,6 +390,7 @@ def main():
                         "epoch": epoch,
                         "train_loss": train_loss_epoch,
                         "val_macro_auc": val_metrics["macro_auc"],
+                        "val_weak_macro_auc": val_metrics["weak_macro_auc"],
                         "val_latency_sec_per_study": val_metrics["mean_latency_sec_per_study"],
                         "per_label_auc": val_metrics["per_label_auc"],
                     }
