@@ -15,6 +15,7 @@ mkdir -p /home/jgibson2/projects/rsna_challenge/slurm/logs
 
 source /home/jgibson2/miniconda3/etc/profile.d/conda.sh
 conda activate rsna-knee
+export PYTHONUNBUFFERED=1  # stream logs live; block-buffered otherwise under SLURM
 
 export HF_HOME=/data/user_data/jgibson2/huggingface
 

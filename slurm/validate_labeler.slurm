@@ -37,6 +37,7 @@ fi
 
 source /home/jgibson2/miniconda3/etc/profile.d/conda.sh
 conda activate rsna-knee
+export PYTHONUNBUFFERED=1  # stream logs live; block-buffered otherwise under SLURM
 
 cd /home/jgibson2/projects/rsna_challenge
 python -m knee_mri.weak_labels.validate_labeler --config configs/base.yaml "$@"
