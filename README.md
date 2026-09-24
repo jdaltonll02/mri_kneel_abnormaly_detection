@@ -56,7 +56,10 @@ scripts/
 ├── setup_env.sh
 └── smoke_test_model.py    # pipeline-correctness overfit test (run via slurm/smoke_test.slurm)
 slurm/                     # one .slurm script per stage; sbatch slurm/<name>.slurm [args]
-notebooks/submission.ipynb # Kaggle-notebook-shaped inference (no internet, <=9h)
+notebooks/submission.ipynb # inference via the knee_mri package, Kaggle-notebook-shaped
+kaggle_submission/         # the standalone Kaggle submission notebook (no internet, <=9h);
+                           # knee_infer.py is its source of truth -- keep ports in sync
+                           # with knee_mri/ whenever preprocessing/model code changes
 docs/ARCHITECTURE.md, docs/DATA.md
 ```
 
@@ -67,13 +70,26 @@ All scripts take `--config configs/base.yaml` (default) and
 editing the YAML.
 
 ```bash
-# Train (stratified split, focal loss, wandb logging, checkpoints best-by-val-macro-AUC)
+# Train (stratified split, focal loss, wandb logging, checkpoints best-by-val-macro-AUC).
+# Each run writes to <checkpoint_dir>/<run-tag>/{best,last}.pt and
+# <results_dir>/<run-tag>/ -- run-tag defaults to fold<k>-<SLURM_JOB_ID> (or
+# pass --run-name). A preempted job is requeued and resumes from its last.pt.
 sbatch slurm/train.slurm --override training.val_fold=0
 
-# Inference -> submission.csv
-sbatch slurm/infer.slurm --checkpoint /scratch/jgibson2/rsna_challenge/checkpoints/best.pt
+# Multi-GPU: override --gres at submit time, train.py auto-detects the GPU
+# count and switches to DistributedDataParallel -- no other flags needed.
+# See docs/ARCHITECTURE.md's "Multi-GPU training" section for the details
+# (find_unused_parameters, rank-0-only checkpointing/logging) if you touch this.
+sbatch --gres=gpu:2 slurm/train.slurm --override training.val_fold=0
 
-# Weak-label pipeline (needs ANTHROPIC_API_KEY exported before submitting)
+# Inference -> submission.csv
+sbatch slurm/infer.slurm --checkpoint /scratch/jgibson2/rsna_challenge/checkpoints/<run-tag>/best.pt
+
+# Weak-label pipeline (needs the credentials for configs/base.yaml's
+# weak_labels.provider -- default vertex_ai: GOOGLE_APPLICATION_CREDENTIALS,
+# GCP_PROJECT_ID, GCP_LOCATION. Copy .env.example to .env (gitignored) and
+# fill it in; picked up automatically. Results are cached to *.partial.jsonl
+# as they arrive, so a rerun/requeue only pays for unfinished reports.)
 sbatch slurm/weak_labels.slurm --reports-csv <path> --output <path>
 sbatch slurm/validate_labeler.slurm --gold-csv <raw>/train.csv --output-dir <processed>/ \
   --unlabeled-reports-csv <path-to-all-reports>
@@ -136,7 +152,7 @@ plane in this dataset).
    `LABEL_DEFINITIONS`) are plain-language descriptions I wrote for this
    pipeline, not sourced from a clinical reference -- review before trusting
    weak labels for training.
-4. **Weak-label model**: defaults to `claude-opus-5`. Swap
-   `configs/base.yaml` -> `weak_labels.model` for a cheaper/faster model if
-   labeling cost/latency on the full unlabeled set becomes a concern --
-   that's a cost/quality tradeoff only you can make for your budget.
+4. **Weak-label model**: defaults to `gemini-2.5-flash` via Vertex AI
+   (`configs/base.yaml` -> `weak_labels.provider`/`model`; see the comments
+   there for why it moved off Anthropic). Switching provider/model is a
+   cost/quality tradeoff only you can make for your budget.

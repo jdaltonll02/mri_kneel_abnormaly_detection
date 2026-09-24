@@ -34,8 +34,11 @@ paths:
 
   train_csv: train.csv                 # relative to raw_dir
   train_series_csv: train_series.csv   # relative to raw_dir
+  test_csv: test.csv                    # relative to raw_dir (real competition test-set metadata)
+  test_series_csv: test_series.csv     # relative to raw_dir
   sample_submission_csv: sample_submission.csv
   dicom_root: train_series             # relative to raw_dir: <StudyUID>/<SeriesUID>/*.dcm
+  test_dicom_root: test_series         # relative to raw_dir: <StudyUID>/<SeriesUID>/*.dcm, test set
 
 series_csv:
   study_col: StudyInstanceUID
@@ -92,6 +95,10 @@ backbone:
   # storing them; combined with max_encode_batch below this is what keeps a
   # study batch from OOMing a GPU (measured: 16 studies OOM'd a 48GB GPU
   # without either of these). See docs/ARCHITECTURE.md.
+  # Implemented as one whole-backbone checkpoint per max_encode_batch chunk
+  # (models/backbone.py), not HF's per-layer version, which computed wrong
+  # gradients with multiple LoRA adapters. Peak backward memory is one
+  # chunk's full activations -- lower max_encode_batch if that OOMs.
   gradient_checkpointing: true
   max_encode_batch: 64            # max slices per single backbone forward call (chunked above this)
 
@@ -107,7 +114,15 @@ param_budget:
 training:
   studies_per_batch: 4            # variable slice/series counts -> small batch of studies
   grad_accum_steps: 4
-  lr: 1.0e-3
+  # 1e-3 diverged: train_loss climbed steadily for 4 straight epochs
+  # (0.014 -> 0.032 -> 0.050 -> 0.051) on the real full-dataset run, then hit
+  # NaN partway through epoch 4. Dropped 3x as the primary fix -- paired with
+  # the train.py NaN-skip guard as a safety net, not a replacement for a
+  # stable LR. NOTE: that run predates the gradient-checkpointing fix in
+  # models/backbone.py (every adapter but the last in each batch was getting
+  # wrong gradients -- see docs/ARCHITECTURE.md), which may have contributed;
+  # re-check whether 1e-3 is still unstable once retrained.
+  lr: 3.0e-4
   weight_decay: 0.01
   warmup_steps: 200
   max_epochs: 30
@@ -122,9 +137,38 @@ loss:
   weak_label_weight: 0.4          # w_weak, only used once a label clears the agreement bar
 
 weak_labels:
-  model: claude-opus-5
+  # Switched Anthropic (Sonnet 5) -> Vertex AI (Gemini) after a real
+  # incident: the account's Claude credit balance ran out mid-run
+  # (3,136/4,407 calls failed, "credit balance is too low"), well past the
+  # ~$7-12 pre-run estimate -- almost certainly because extended-thinking
+  # tokens (billed as output, 5x the input rate for Sonnet) inflated cost
+  # on harder reports far more than a quick 5-report test sample suggested.
+  # Both _call_anthropic (thinking={"type": "disabled"}) and _call_gemini
+  # (thinking_budget=0) in llm_labeler.py explicitly disable thinking --
+  # a bounded 12-way classification doesn't need it, and leaving it on is
+  # exactly what caused the blowup.
+  #
+  # Second incident: the first full vertex_ai run at max_concurrent_requests=8
+  # hit 429 RESOURCE_EXHAUSTED on 4,330/4,407 calls -- the animatelearn GCP
+  # project's default Gemini quota is far below 8 concurrent/req-per-minute.
+  # llm_labeler.py now retries rate-limit errors with backoff, but that alone
+  # doesn't help if the sustained rate is above the quota -- dropped to 2 as
+  # a conservative starting point. Raise this only after confirming (e.g. via
+  # a small test run) that 429s have stopped, or after requesting a quota
+  # increase in the GCP Console.
+  #
+  # Even at max_concurrent_requests=2, a 60-report burst test still hit 429
+  # on ~1/5 of calls -- this is a requests-per-minute quota, not a
+  # concurrency limit, so llm_labeler.py's _RateLimiter now paces vertex_ai
+  # calls to at most max_requests_per_minute proactively (retry-with-backoff
+  # above is now just the backstop for whatever still slips through). 20 is
+  # a conservative starting guess for animatelearn's default quota -- lower
+  # it if 429s persist, or raise it after confirming headroom.
+  provider: vertex_ai   # "anthropic" or "vertex_ai"
+  model: gemini-2.5-flash   # was claude-sonnet-5 under the anthropic provider
   agreement_f1_threshold: 0.85
-  max_concurrent_requests: 8
+  max_concurrent_requests: 2
+  max_requests_per_minute: 20   # vertex_ai only; see _RateLimiter in llm_labeler.py
 
 wandb:
   project: knee-mri-rsna

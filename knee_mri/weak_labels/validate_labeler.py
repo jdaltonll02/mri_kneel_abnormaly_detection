@@ -117,7 +117,12 @@ def main():
     gold_df = pd.read_csv(args.gold_csv)
 
     log.info("Running weak labeler on %d gold-labeled reports for validation...", len(gold_df))
-    weak_on_gold = asyncio.run(label_reports(gold_df, cfg, study_col, report_col))
+    # Per-stage JSONL caches in output_dir: a preempted/requeued job resumes
+    # instead of re-paying for every call (see label_reports).
+    weak_on_gold = asyncio.run(
+        label_reports(gold_df.dropna(subset=[report_col]), cfg, study_col, report_col,
+                      cache_path=output_dir / "weak_on_gold.partial.jsonl")
+    )
 
     agreement_table = compute_agreement(gold_df, weak_on_gold, labels, study_col)
     log.info("Agreement table:\n%s", json.dumps(agreement_table, indent=2))
@@ -130,7 +135,10 @@ def main():
         unlabeled_df = pd.read_csv(args.unlabeled_reports_csv)
         unlabeled_df = unlabeled_df[~unlabeled_df[study_col].isin(gold_df[study_col])]
         log.info("Running weak labeler on %d unlabeled reports...", len(unlabeled_df))
-        weak_on_unlabeled = asyncio.run(label_reports(unlabeled_df, cfg, study_col, report_col))
+        weak_on_unlabeled = asyncio.run(
+            label_reports(unlabeled_df.dropna(subset=[report_col]), cfg, study_col, report_col,
+                          cache_path=output_dir / "weak_on_unlabeled.partial.jsonl")
+        )
         weak_df = pd.concat([weak_on_gold, weak_on_unlabeled], ignore_index=True)
     else:
         weak_df = weak_on_gold

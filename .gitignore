@@ -34,6 +34,10 @@ output/
 .env
 *.key
 kaggle.json
+gcp_service_account.json
+vertexaikey.json
+*service-account*.json
+*serviceaccount*.json
 
 # SLURM logs
 slurm/logs/

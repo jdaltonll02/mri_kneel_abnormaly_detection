@@ -10,6 +10,7 @@ for the Efficiency Track.
 import torch
 import torch.nn as nn
 from peft import LoraConfig, get_peft_model
+from torch.utils.checkpoint import checkpoint
 from transformers import AutoModel
 
 from knee_mri.utils.logging import get_logger
@@ -28,12 +29,15 @@ class LoRABackbone(nn.Module):
         if cfg.backbone.freeze_base:
             for p in base_model.parameters():
                 p.requires_grad_(False)
-        if cfg.backbone.gradient_checkpointing:
-            base_model.gradient_checkpointing_enable()
-            # Required whenever grad checkpointing sits downstream of frozen
-            # (requires_grad=False) inputs, or the checkpointed segment has no
-            # tensor requiring grad to hook backward onto and silently no-ops.
-            base_model.enable_input_require_grads()
+        # Gradient checkpointing is done here in encode(), NOT via HF's
+        # base_model.gradient_checkpointing_enable(). HF's per-layer
+        # checkpointing re-runs each layer's forward during backward(), and
+        # by then set_adapter() has already moved on to the last adapter_key
+        # in the batch -- so every earlier adapter's recompute silently used
+        # the wrong LoRA weights (measured: 120-160% relative gradient error
+        # on every adapter but the last, forward output unchanged). See
+        # docs/ARCHITECTURE.md and tests/test_backbone_multi_adapter_grad.py.
+        self.gradient_checkpointing = bool(cfg.backbone.gradient_checkpointing)
 
         lora_config = LoraConfig(
             r=cfg.lora.r,
@@ -53,6 +57,13 @@ class LoRABackbone(nn.Module):
         self.model = peft_model
         self.hidden_dim = cfg.backbone.hidden_dim
         self.max_encode_batch = cfg.backbone.max_encode_batch
+        # add_adapter() creates every adapter after the first with
+        # requires_grad=False. train.py builds AdamW from the params that are
+        # trainable at construction time, so without this every adapter but
+        # adapter_keys[0] was never in the optimizer at all -- it got grads
+        # (see _reenable_all_lora_grad) but was never stepped, and the
+        # param-budget count only included one adapter.
+        self._reenable_all_lora_grad()
 
         n_trainable = sum(p.numel() for p in self.parameters() if p.requires_grad)
         log.info(
@@ -68,16 +79,23 @@ class LoRABackbone(nn.Module):
         unbounded single forward call is what OOMs even a 48GB GPU once
         gradient checkpointing alone isn't enough (see configs/base.yaml).
         """
+        use_ckpt = self.gradient_checkpointing and self.training and torch.is_grad_enabled()
+        chunks = []
+        for i in range(0, pixel_values.shape[0], self.max_encode_batch):
+            chunk = pixel_values[i : i + self.max_encode_batch]
+            if use_ckpt:
+                # Whole-backbone checkpoint per chunk, with set_adapter INSIDE the
+                # checkpointed function: the backward-time recompute re-runs
+                # _encode_chunk, which re-activates this chunk's own adapter.
+                chunks.append(checkpoint(self._encode_chunk, chunk, adapter_key, use_reentrant=False))
+            else:
+                chunks.append(self._encode_chunk(chunk, adapter_key))
+        return chunks[0] if len(chunks) == 1 else torch.cat(chunks, dim=0)
+
+    def _encode_chunk(self, pixel_values, adapter_key):
         self.model.set_adapter(adapter_key)
         self._reenable_all_lora_grad()
-        n = pixel_values.shape[0]
-        if n <= self.max_encode_batch:
-            return self.model(pixel_values=pixel_values).last_hidden_state[:, 0, :]
-        chunks = [
-            self.model(pixel_values=pixel_values[i : i + self.max_encode_batch]).last_hidden_state[:, 0, :]
-            for i in range(0, n, self.max_encode_batch)
-        ]
-        return torch.cat(chunks, dim=0)
+        return self.model(pixel_values=pixel_values).last_hidden_state[:, 0, :]
 
     def _reenable_all_lora_grad(self):
         """peft's set_adapter() sets requires_grad=False on every OTHER adapter's

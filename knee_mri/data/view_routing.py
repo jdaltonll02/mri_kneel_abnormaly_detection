@@ -11,8 +11,17 @@ from knee_mri.utils.logging import get_logger
 log = get_logger(__name__)
 
 
+UNKNOWN_VIEW_KEY = "UNKNOWN_VIEW_KEY"
+
+
 def make_view_key(plane, fluid_sensitive, fat_suppression):
-    return f"{plane}_{int(fluid_sensitive)}_{int(fat_suppression)}"
+    """Missing/NaN metadata (int(nan) raises) gets a sentinel that's never in a
+    trained adapter_map, so it takes apply_adapter_map's unseen-view_key path
+    instead of crashing a whole inference run."""
+    try:
+        return f"{plane}_{int(fluid_sensitive)}_{int(fat_suppression)}"
+    except (ValueError, TypeError):
+        return UNKNOWN_VIEW_KEY
 
 
 def load_series_table(series_csv_path, cfg):
@@ -89,13 +98,26 @@ def resolve_adapter_groups(series_df, cfg):
     return mapping, freq
 
 
-def apply_adapter_map(series_df, adapter_map, default="other"):
+def apply_adapter_map(series_df, adapter_map, default="other", valid_adapter_keys=None):
     """Routes a (potentially new, e.g. test-time) series_df through an
     adapter_map fit at train time. view_keys unseen during training fall back
     to `default` rather than getting a fresh (untrained) adapter/query.
+
+    valid_adapter_keys: the model's actual adapter vocabulary. The "other"
+    fallback only exists if some training view_key fell below
+    min_frequency_for_own_adapter -- when every one cleared it, there is no
+    "other" adapter, and routing to it would KeyError inside
+    KneeMRIModel.forward(). In that case unseen view_keys map to None and
+    build_study_view_table drops those series instead.
     """
     unseen = set(series_df["view_key"].unique()) - set(adapter_map.keys())
-    if unseen:
+    if unseen and valid_adapter_keys is not None and default not in valid_adapter_keys:
+        log.warning(
+            "%d view_key(s) not seen during training and the model has no '%s' adapter -- "
+            "dropping those series: %s", len(unseen), default, unseen,
+        )
+        default = None
+    elif unseen:
         log.warning(
             "%d view_key(s) not seen during training, routing to '%s': %s", len(unseen), default, unseen
         )
@@ -114,5 +136,7 @@ def build_study_view_table(series_df, adapter_key_for_view_key):
     table = defaultdict(lambda: defaultdict(list))
     for row in series_df.itertuples(index=False):
         adapter_key = adapter_key_for_view_key[row.view_key]
+        if adapter_key is None:  # unroutable, see apply_adapter_map
+            continue
         table[row.study_id][adapter_key].append(row.series_id)
     return {study: dict(views) for study, views in table.items()}

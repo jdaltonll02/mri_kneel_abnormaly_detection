@@ -148,7 +148,7 @@ def generate_synthetic_dataset(
         present_findings = []
         for lbl in labels:
             if is_gold:
-                base_rate = 0.12 if lbl in ("Fracture", "Bakers_Cyst") else 0.30
+                base_rate = 0.12 if lbl in ("Fracture", "Baker's") else 0.30
                 val = int(rng.random() < base_rate)
                 row[lbl] = val
                 if val:

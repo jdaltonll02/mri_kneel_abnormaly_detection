@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=knee-mri-infer
 #SBATCH --account=en09
-#SBATCH --partition=debug
+#SBATCH --partition=preempt  # `debug` no longer exists post-maintenance; this account only holds preempt_qos -- see weak_labels.slurm
+#SBATCH --qos=preempt_qos  # must be explicit: sbatch rejects these jobs ("Invalid qos specification") without it
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G

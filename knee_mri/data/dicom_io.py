@@ -6,6 +6,8 @@ gdcm plugins for the compressed ones as long as they're importable -- we
 import them here purely for their side-effecting registration, and to fail
 loudly at startup rather than per-slice if a plugin is missing.
 """
+import re
+
 import numpy as np
 import pydicom
 from pydicom.pixels import apply_voi_lut
@@ -44,10 +46,27 @@ def read_dicom_pixel_array(path):
             slope = float(getattr(ds, "RescaleSlope", 1.0))
             intercept = float(getattr(ds, "RescaleIntercept", 0.0))
             arr = arr * slope + intercept
+        if not np.isfinite(arr).all():
+            # apply_voi_lut / rescale can silently produce NaN/Inf on
+            # malformed VOI LUT metadata without raising -- a decode
+            # "succeeding" into non-finite pixels is just as fatal downstream
+            # (silently corrupts the whole model via one bad slice) as an
+            # outright decode failure, so treat it the same way.
+            log.warning("DICOM %s decoded to non-finite pixel values -- skipping slice", path)
+            return None
         return arr
     except Exception as e:
         log.warning("Failed to decode DICOM %s: %s -- skipping slice", path, e)
         return None
+
+
+def _natural_sort_key(path):
+    """Numeric-aware filename order ("2.dcm" < "10.dcm", and UID-style names
+    compare component-by-component numerically). Plain string sort put
+    "10.dcm" before "2.dcm", so the uniform subsample below wasn't actually
+    uniform across the anatomy. Filename-only, so no extra DICOM reads."""
+    name = getattr(path, "name", str(path))
+    return [int(tok) if tok.isdigit() else tok for tok in re.split(r"(\d+)", name)]
 
 
 def load_series_slices(dicom_paths, max_slices):
@@ -58,7 +77,7 @@ def load_series_slices(dicom_paths, max_slices):
     Returns list[np.ndarray] (2D float32 arrays), possibly shorter than
     len(dicom_paths) if some slices failed to decode.
     """
-    paths = sorted(dicom_paths)
+    paths = sorted(dicom_paths, key=_natural_sort_key)
     if len(paths) > max_slices:
         idx = np.round(np.linspace(0, len(paths) - 1, num=max_slices)).astype(int)
         idx = sorted(set(idx.tolist()))

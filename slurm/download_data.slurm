@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=knee-mri-download
 #SBATCH --account=en09
-#SBATCH --partition=cpu
+#SBATCH --partition=preempt
+#SBATCH --qos=preempt_cpu_qos  # CPU-only QOS on the preempt partition -- no GPU needed for this job
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
 #SBATCH --time=08:00:00

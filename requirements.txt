@@ -20,6 +20,8 @@ tqdm
 Pillow
 wandb
 anthropic
+google-genai  # Vertex AI backend for weak_labels, alternative to Anthropic (cost)
+tenacity  # rate-limit retry/backoff in weak_labels/llm_labeler.py
 matplotlib
 pytest
 kaggle

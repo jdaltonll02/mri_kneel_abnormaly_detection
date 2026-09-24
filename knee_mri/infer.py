@@ -63,8 +63,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--test-dir", default=None, help="Defaults to the dir the checkpoint's cfg.paths.raw_dir points at")
-    parser.add_argument("--test-series-csv", default=None, help="Defaults to <test-dir>/<cfg.paths.train_series_csv name>")
+    parser.add_argument("--test-series-csv", default=None, help="Defaults to <test-dir>/<cfg.paths.test_series_csv>")
     parser.add_argument("--sample-submission", default=None, help="Defaults to <test-dir>/<cfg.paths.sample_submission_csv>")
+    parser.add_argument(
+        "--dicom-root", default=None,
+        help="Directory name (relative to test-dir) holding <StudyUID>/<SeriesUID>/*.dcm for the test set. "
+        "Defaults to cfg.paths.test_dicom_root -- NOT cfg.paths.dicom_root, which is the *training* set's "
+        "DICOM folder name and would silently match zero test studies if used here.",
+    )
     parser.add_argument("--output", default=None, help="Defaults to <cfg.paths.results_dir>/submission.csv")
     parser.add_argument("--batch-size", type=int, default=None, help="Defaults to cfg.training.studies_per_batch")
     args = parser.parse_args()
@@ -73,29 +79,41 @@ def main():
     model, cfg, adapter_map = load_model_from_checkpoint(args.checkpoint, device)
     labels = label_names(cfg)
 
+    # Checkpoints trained before test_series_csv/test_dicom_root existed in
+    # configs/base.yaml won't have them in their embedded cfg snapshot --
+    # OmegaConf.select's default keeps older checkpoints working rather than
+    # crashing on a missing key.
+    test_series_csv_name = OmegaConf.select(cfg, "paths.test_series_csv", default="test_series.csv")
+    test_dicom_root_name = OmegaConf.select(cfg, "paths.test_dicom_root", default="test_series")
+
     test_dir = Path(args.test_dir) if args.test_dir else Path(cfg.paths.raw_dir)
-    series_csv = Path(args.test_series_csv) if args.test_series_csv else test_dir / cfg.paths.train_series_csv
+    series_csv = Path(args.test_series_csv) if args.test_series_csv else test_dir / test_series_csv_name
     sample_submission_path = (
         Path(args.sample_submission) if args.sample_submission else test_dir / cfg.paths.sample_submission_csv
     )
+    dicom_root = args.dicom_root or test_dicom_root_name
     output_path = Path(args.output) if args.output else Path(cfg.paths.results_dir) / "submission.csv"
     batch_size = args.batch_size or cfg.training.studies_per_batch
 
     series_df = load_series_table(series_csv, cfg)
-    full_adapter_map = apply_adapter_map(series_df, adapter_map)
+    full_adapter_map = apply_adapter_map(series_df, adapter_map, valid_adapter_keys=set(model.adapter_keys))
     sample_submission = pd.read_csv(sample_submission_path)
     study_col = cfg.labels.study_col
 
-    # cfg.paths.raw_dir drives StudyDataset's DICOM lookup -- point it at test_dir
-    # for this run without mutating the checkpoint's stored training config.
-    cfg = OmegaConf.merge(cfg, OmegaConf.create({"paths": {"raw_dir": str(test_dir)}}))
+    # cfg.paths.raw_dir/dicom_root drive StudyDataset's DICOM lookup -- point
+    # them at the test set's dir/folder for this run without mutating the
+    # checkpoint's stored training config. Using the training dicom_root here
+    # would silently match zero test studies (see --dicom-root help above).
+    cfg = OmegaConf.merge(cfg, OmegaConf.create({"paths": {"raw_dir": str(test_dir), "dicom_root": dicom_root}}))
 
     study_ids = sample_submission[study_col].tolist()
     ds = StudyDataset(cfg, study_ids, labels_df=None, adapter_key_for_view_key=full_adapter_map, series_df=series_df)
     dl = DataLoader(ds, batch_size=batch_size, shuffle=False, collate_fn=collate_studies)
 
     log.info("Running inference on %d studies (batch_size=%d, device=%s)", len(ds), batch_size, device)
+    t_start = time.time()
     result_study_ids, probs, latencies = run_inference(model, dl, labels, device)
+    wall_clock = time.time() - t_start
 
     pred_df = pd.DataFrame(probs, columns=labels)
     pred_df.insert(0, study_col, result_study_ids)
@@ -120,10 +138,12 @@ def main():
     output_path.parent.mkdir(parents=True, exist_ok=True)
     submission.to_csv(output_path, index=False)
 
+    # latencies cover the model forward only; wall_clock also includes DICOM
+    # decode/preprocessing, which is what the Efficiency Track actually times.
     mean_latency = sum(latencies) / len(latencies) if latencies else float("nan")
     log.info(
-        "Wrote %s | %d rows | mean latency %.3fs/study | projected full-set time %.1fs",
-        output_path, len(submission), mean_latency, mean_latency * len(submission),
+        "Wrote %s | %d rows | model-only latency %.3fs/study | end-to-end %.1fs (%.3fs/study incl. DICOM decode)",
+        output_path, len(submission), mean_latency, wall_clock, wall_clock / max(len(ds), 1),
     )
 
 
