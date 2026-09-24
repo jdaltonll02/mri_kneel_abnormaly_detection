@@ -7,7 +7,6 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
 #SBATCH --time=01:00:00
-#SBATCH --nodelist=babel-t9-20  # data lives on this node's local /scratch NVMe -- see configs/base.yaml
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/infer_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/infer_%j.err
 

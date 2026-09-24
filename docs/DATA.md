@@ -1,44 +1,54 @@
 # Data
 
-## ⚠️ Data lives on node-local scratch, not the shared /data NFS mount
+## Where the data lives (changed 2026-09-24)
 
-`paths.data_root` defaults to `/scratch/jgibson2/rsna_challenge` --
-node-local NVMe on **babel-t9-20**, not the cluster-wide
-`/data/user_data/jgibson2` NFS mount. This was a deliberate tradeoff: the
-full RSNA dataset's ~650GB peak extraction footprint didn't fit in the
-~372GB of headroom left on the `/data` quota (other projects there already
-use ~628GB of the 1TB quota), while `/scratch` had 2TB free. See "Why the
-full download needed more room" below for the numbers.
+**Persistent, on `/data`, readable from any node:**
+`paths.data_root` = `/data/user_data/jgibson2/rsna_challenge` holds the
+competition CSVs (`raw/`), the **preprocessed slice cache**
+(`slice_cache/`), checkpoints, results and wandb. Training reads the cache,
+so training/eval jobs are no longer pinned to a node.
 
-Consequences:
+**Temporary, on one node's `/scratch`:** the raw DICOM download (~250GB
+archive, ~400GB extracted, ~650GB peak), which is too big for the `/data`
+quota. It is only needed to build the cache, and to run `infer.py` on local
+DICOMs.
 
-- All `slurm/*.slurm` scripts that touch this data pin
-  `#SBATCH --nodelist=babel-t9-20`. If you ever need to run on a different
-  node, either drop the pin and reference the cross-mounted path
-  (`/compute/babel-t9-20/jgibson2/...` -- note this *replaces* that node's
-  `/scratch` root, it does not nest another `/scratch/` underneath it; this
-  cluster mounts every node's `/scratch` onto every other node this way), or
-  re-point `data_root` at `/data` and re-run `scripts/download_data.py`
-  there once space allows.
-- **The interactive dev shell's underlying node can silently change across
-  a session** (observed directly: `hostname` returned `babel-t9-20` earlier
-  in the session that did the download, then `babel-x5-20` later in the
-  same conversation, with no visible reconnection). A synthetic fixture
-  written via a bare path like `/scratch/jgibson2/...` from an interactive
-  command can therefore land on a node a `--nodelist=babel-t9-20`-pinned
-  SLURM job never sees, causing a confusing `FileNotFoundError` that looks
-  like data loss but isn't. **Always write through the explicit
-  `/compute/babel-t9-20/jgibson2/...` cross-mount path from interactive
-  commands** when the target is meant to be read by a job pinned to that
-  node -- never rely on the interactive shell's current node matching it.
-- If node babel-t9-20 is ever decommissioned or rebooted with scratch wiped,
-  this data (including checkpoints) goes with it -- there's no automatic
-  backup of `/scratch`. Copy anything you want to keep long-term (final
-  checkpoints, submission files) to `/data/user_data/jgibson2` explicitly.
-- `/scratch` is shared with other users on this node (not a per-project
-  quota) -- its free space can move for reasons outside this project.
+**Why it changed:** the first full download lived only on babel-t9-20's
+node-local `/scratch`, and a node reboot on 2026-09-18 wiped it (with every
+checkpoint). Node-local `/scratch` does not survive reboots. Don't keep
+anything there that you can't regenerate.
 
-## Expected layout (under `paths.raw_dir`, default `/scratch/jgibson2/rsna_challenge/raw`)
+### Rebuilding from scratch
+
+```bash
+sbatch slurm/download_data.slurm          # -> babel-t9-20:/scratch/jgibson2/rsna_challenge/raw_staging (CPU QOS, ~2h)
+sbatch --dependency=afterok:<download job> slurm/build_cache.slurm   # same node; writes /data slice_cache + raw CSVs
+```
+
+`build_cache.slurm` must run on the node that holds the download (both
+scripts pin `--nodelist=babel-t9-20`). It is resumable (existing series
+are skipped) and writes `slice_cache/manifest.json` last. `StudyDataset`
+refuses a cache whose manifest is missing, incomplete, or was built with
+different `slices.*` settings, so changing `max_slices_per_series`,
+`image_size` or `percentile_clip` means rebuilding. The cache stores float16
+`(S, image_size, image_size)` arrays in `[0,1]` (the output of
+`dicom_io.series_to_array`), and `tests/test_slice_cache.py` checks that it
+matches the live DICOM pipeline. Inference (and the Kaggle notebook) always
+decodes DICOMs.
+
+### Cluster gotchas that still apply
+
+- **The interactive dev shell's node can change silently mid-session**
+  (observed several times). Anything written to `/tmp` or `/scratch` from an
+  interactive command may be on a different node than the one a job runs on.
+  Write shared inputs to `/data`.
+- **Submit with an explicit QOS.** `sbatch` rejects jobs without one
+  ("Invalid qos specification"). GPU jobs use `preempt_qos`; CPU-only jobs
+  (download, cache build, weak labels) use `preempt_cpu_qos`. The slurm
+  scripts set this already.
+- `/scratch` on a node is shared with other users -- free space can change.
+
+## Expected layout (competition download; CSVs are copied to `paths.raw_dir` by build_slice_cache.py)
 
 ```
 raw/
@@ -86,6 +96,10 @@ found in the actual CSV, so a future schema change on Kaggle's end will fail
 loudly rather than silently mis-train.
 
 ## Download history
+
+**2026-09-18: the babel-t9-20 `/scratch` copy described below was wiped by a
+node reboot** (found 2026-09-24; checkpoints lost too). Re-downloaded
+2026-09-24 as staging for the `/data` slice cache.
 
 The first full download attempt targeted `/data/user_data/jgibson2` and hit
 a hard disk-space wall during extraction (safely aborted, no corruption --
@@ -142,7 +156,7 @@ with:
 ```python
 from pathlib import Path
 from knee_mri.data.synthetic import generate_synthetic_dataset
-generate_synthetic_dataset(Path("/scratch/jgibson2/rsna_challenge/synthetic/my_test"), n_studies=40, n_gold_labeled=40)
+generate_synthetic_dataset(Path("/data/user_data/jgibson2/rsna_challenge/synthetic/my_test"), n_studies=40, n_gold_labeled=40)
 ```
 
 `scripts/smoke_test_model.py` and the `slurm/*.slurm` scripts' example
@@ -175,14 +189,11 @@ python scripts/download_data.py   # downloads straight to cfg.paths.raw_dir via 
 **⚠️ This dataset is large (~250GB archive, ~400GB extracted).** `kagglehub`
 downloads the full archive, extracts it, then deletes the archive -- so peak
 disk usage during extraction is roughly archive size + extracted size *at
-the same time* (~650GB). Check free space on the target filesystem (`df -h`
-on whatever `cfg.paths.raw_dir` resolves to) before running. Never let this
-target the home directory -- home quotas on this cluster are far too small
-(order 100GB total) and filled completely during initial testing of this
-download. `data_root` now defaults to `/scratch/jgibson2/rsna_challenge`
-(node-local, 2TB free) rather than `/data/user_data/jgibson2` (only ~372GB
-headroom there) for exactly this reason -- see the warning at the top of
-this file.
+the same time* (~650GB). Check free space on the staging node's `/scratch`
+(`df -h`) before running. Never let this target the home directory (quota
+~100GB, filled completely during initial testing) or `/data` (not enough
+quota headroom) -- `scripts/download_data.py` therefore requires an explicit
+`--output-dir`. See "Where the data lives" at the top of this file.
 
 Header/schema verification against `configs/base.yaml` is already done (see
 "Real schema" above) -- if Kaggle ever changes the competition files,

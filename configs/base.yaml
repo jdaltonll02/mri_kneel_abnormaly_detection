@@ -14,18 +14,15 @@ paths:
   # live outside the repo per project convention. Overridable via the
   # KNEE_MRI_DATA_ROOT env var so the repo is portable across users/machines.
   #
-  # Lives on node-local NVMe scratch (/scratch, 2TB free here vs. ~372GB tight
-  # headroom on the shared /data/user_data NFS quota) -- the RSNA dataset's
-  # ~650GB peak extraction footprint needs the room. This ties all SLURM jobs
-  # touching this data to node babel-t9-20 (see --nodelist in slurm/*.slurm);
-  # from another node it's reachable at /compute/babel-t9-20/jgibson2/... (the
-  # cross-mount replaces that node's /scratch root with /compute/<node>, it
-  # does not nest another /scratch/ underneath).
-  # (this cluster cross-mounts every node's /scratch to every other node).
-  # If that node is ever decommissioned, re-point this at /data and re-run
-  # scripts/download_data.py.
-  data_root: ${oc.env:KNEE_MRI_DATA_ROOT,/scratch/jgibson2/rsna_challenge}
-  raw_dir: ${paths.data_root}/raw               # train.csv, train_series.csv, DICOMs
+  # Persistent, cluster-wide NFS (/data/user_data). The raw DICOM download
+  # (~400GB extracted, ~650GB peak) does NOT live here -- it's staged on one
+  # node's /scratch just long enough for scripts/build_slice_cache.py to write
+  # the compact preprocessed cache below. Node-local /scratch is wiped on
+  # reboot: the first full download on babel-t9-20 was lost that way
+  # (2026-09-18). With the cache on /data, training can run on any node.
+  data_root: ${oc.env:KNEE_MRI_DATA_ROOT,/data/user_data/jgibson2/rsna_challenge}
+  raw_dir: ${paths.data_root}/raw               # competition CSVs (copied here by build_slice_cache.py); DICOMs only if present
+  slice_cache_dir: ${paths.data_root}/slice_cache  # preprocessed float16 slices, see scripts/build_slice_cache.py
   processed_dir: ${paths.data_root}/processed    # cached slice embeddings, weak labels
   checkpoint_dir: ${paths.data_root}/checkpoints
   results_dir: ${paths.data_root}/results        # metrics, submissions, plots
@@ -131,6 +128,9 @@ training:
   num_workers: 4
   early_stop_patience: 5
   amp: true
+  # Train/val read preprocessed slices from paths.slice_cache_dir instead of
+  # decoding DICOMs. Inference always decodes DICOMs (as the Kaggle notebook must).
+  use_slice_cache: true
 
 loss:
   focal_gamma: 2.0

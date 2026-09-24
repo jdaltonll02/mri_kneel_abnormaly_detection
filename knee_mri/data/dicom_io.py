@@ -108,16 +108,41 @@ def normalize_slice(arr, lo, hi):
     return ((arr - lo) / (hi - lo)).astype(np.float32)
 
 
-def slice_to_tensor(arr01, image_size, mean, std):
-    """[0,1] 2D array -> normalized (3, image_size, image_size) float32 tensor,
-    replicated to 3 channels and ImageNet-normalized to match FM pretraining.
-    """
+# Preprocessing is split in two so the /data slice cache (scripts/build_slice_cache.py)
+# stores exactly the intermediate the live pipeline computes -- the cache holds
+# series_to_array()'s output, and both paths finish with array_to_model_input().
+
+
+def resize_slice(arr01, image_size):
+    """[0,1] 2D array -> (image_size, image_size) float32 tensor, bilinear."""
     import torch
     import torch.nn.functional as F
 
     t = torch.from_numpy(arr01).unsqueeze(0).unsqueeze(0)  # (1,1,H,W)
-    t = F.interpolate(t, size=(image_size, image_size), mode="bilinear", align_corners=False)
-    t = t.squeeze(0).repeat(3, 1, 1)  # (3,H,W)
-    mean_t = torch.tensor(mean).view(3, 1, 1)
-    std_t = torch.tensor(std).view(3, 1, 1)
+    return F.interpolate(t, size=(image_size, image_size), mode="bilinear", align_corners=False)[0, 0]
+
+
+def series_to_array(raw_slices, image_size, percentile_clip):
+    """Decoded slices (native units) -> (S, image_size, image_size) float32
+    tensor in [0,1]: per-series percentile clip, rescale, resize."""
+    import torch
+
+    lo, hi = compute_series_percentiles(raw_slices, *percentile_clip)
+    return torch.stack([resize_slice(normalize_slice(s, lo, hi), image_size) for s in raw_slices], dim=0)
+
+
+def array_to_model_input(arr, mean, std):
+    """(S, H, W) [0,1] tensor -> (S, 3, H, W): replicated to 3 channels and
+    ImageNet-normalized to match FM pretraining."""
+    import torch
+
+    t = arr.float().unsqueeze(1).repeat(1, 3, 1, 1)
+    mean_t = torch.tensor(mean).view(1, 3, 1, 1)
+    std_t = torch.tensor(std).view(1, 3, 1, 1)
     return (t - mean_t) / std_t
+
+
+def slice_to_tensor(arr01, image_size, mean, std):
+    """[0,1] 2D array -> normalized (3, image_size, image_size) float32 tensor.
+    Kept for the standalone Kaggle port, which inlines this exact math."""
+    return array_to_model_input(resize_slice(arr01, image_size).unsqueeze(0), mean, std)[0]

@@ -19,11 +19,12 @@ bash scripts/setup_env.sh          # creates the `rsna-knee` conda env
 conda activate rsna-knee
 ```
 
-Everything heavy (raw data, processed caches, checkpoints, results, wandb
-run files) lives under `/scratch/jgibson2/rsna_challenge/` -- node-local
-NVMe on babel-t9-20, not the shared `/data` NFS mount, see the data-location
-warning below -- (override with the `KNEE_MRI_DATA_ROOT` env var), never in
-this repo -- see `configs/base.yaml` -> `paths`.
+Everything heavy lives outside this repo, under
+`/data/user_data/jgibson2/rsna_challenge/` (persistent, readable from any
+node; override with `KNEE_MRI_DATA_ROOT`): competition CSVs, the preprocessed
+slice cache training reads, checkpoints, results, wandb. The raw DICOM
+download is only staged temporarily on one node's `/scratch` to build that
+cache -- see `configs/base.yaml` -> `paths` and `docs/DATA.md`.
 
 This project runs on the CMU Babel SLURM cluster (account `en09`). The
 interactive dev session this repo was built in runs inside an 8GB/4-CPU
@@ -37,7 +38,8 @@ No real Kaggle data is required to validate the pipeline works:
 ```bash
 sbatch slurm/smoke_test.slurm            # generates synthetic data, overfits a tiny batch, asserts loss decreases
 sbatch slurm/train.slurm \
-  --override paths.raw_dir=/scratch/jgibson2/rsna_challenge/synthetic/<your-dir> \
+  --override paths.raw_dir=/data/user_data/jgibson2/rsna_challenge/synthetic/<your-dir> \
+  --override training.use_slice_cache=false \
   --override wandb.mode=disabled          # short real train run on synthetic data
 ```
 
@@ -83,7 +85,7 @@ sbatch slurm/train.slurm --override training.val_fold=0
 sbatch --gres=gpu:2 slurm/train.slurm --override training.val_fold=0
 
 # Inference -> submission.csv
-sbatch slurm/infer.slurm --checkpoint /scratch/jgibson2/rsna_challenge/checkpoints/<run-tag>/best.pt
+sbatch slurm/infer.slurm --checkpoint /data/user_data/jgibson2/rsna_challenge/checkpoints/<run-tag>/best.pt --test-dir <dir with test_series.csv + test_series/>
 
 # Weak-label pipeline (needs the credentials for configs/base.yaml's
 # weak_labels.provider -- default vertex_ai: GOOGLE_APPLICATION_CREDENTIALS,
@@ -109,20 +111,14 @@ clutter the project.
 ## Getting the real data
 
 ```bash
-python scripts/download_data.py   # kagglehub, straight to cfg.paths.raw_dir -- see docs/DATA.md
+sbatch slurm/download_data.slurm                                       # stage on babel-t9-20:/scratch
+sbatch --dependency=afterok:<download job> slurm/build_cache.slurm     # -> /data slice cache
 ```
 
-**⚠️ Data lives on node-local `/scratch` (babel-t9-20), not the shared
-`/data` NFS mount** -- the full dataset's ~650GB peak extraction footprint
-didn't fit in the ~372GB headroom left on the `/data/user_data/jgibson2`
-quota (other projects there already use ~628GB of its 1TB), so `data_root`
-points at `/scratch` (2TB free) instead, and every `slurm/*.slurm` script
-pins `--nodelist=babel-t9-20`. From another node, this data is reachable at
-`/compute/babel-t9-20/jgibson2/...` (replaces that node's `/scratch` root,
-doesn't nest under it). See `docs/DATA.md` for the full numbers, the
-download-history incident notes, what to do if this node ever goes away,
-and an important gotcha about the interactive shell's node silently
-changing mid-session.
+Node-local `/scratch` is wiped on reboot (that's how the first download was
+lost, 2026-09-18), so nothing that matters lives there -- training reads the
+`/data` slice cache and runs on any node. See `docs/DATA.md`. Every job needs
+an explicit `--qos` (the slurm scripts set it).
 
 ## Real-data schema (confirmed, no longer an assumption)
 

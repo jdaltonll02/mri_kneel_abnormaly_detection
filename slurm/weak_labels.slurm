@@ -6,7 +6,6 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-t9-20  # data lives on this node's local /scratch NVMe -- see configs/base.yaml
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/weak_labels_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/weak_labels_%j.err
 #SBATCH --requeue          # preempt partition: requeue on preemption; the job resumes from its own checkpoint/cache

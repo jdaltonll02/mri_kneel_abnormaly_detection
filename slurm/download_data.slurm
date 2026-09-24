@@ -6,15 +6,16 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
 #SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-t9-20  # data lives on this node's local /scratch NVMe -- see configs/base.yaml
+#SBATCH --nodelist=babel-t9-20  # staging download goes to this node's /scratch; build_cache.slurm must run on the same node
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.err
 
-# Downloads the ~250GB competition dataset via kagglehub, straight to
-# cfg.paths.raw_dir (never the home directory -- see docs/DATA.md for the
-# peak-disk-usage warning). Requires ~/.kaggle/kaggle.json.
+# Downloads the ~250GB competition archive via kagglehub into this node's
+# node-local /scratch (staging only -- ~650GB peak, too big for /data, and
+# wiped on reboot). Follow with slurm/build_cache.slurm on the SAME node to
+# build the persistent /data slice cache. Requires ~/.kaggle/kaggle.json.
 #
-# Usage: sbatch slurm/download_data.slurm
+# Usage: sbatch slurm/download_data.slurm [--output-dir <staging dir>]
 set -euo pipefail
 mkdir -p /home/jgibson2/projects/rsna_challenge/slurm/logs
 
@@ -22,4 +23,6 @@ source /home/jgibson2/miniconda3/etc/profile.d/conda.sh
 conda activate rsna-knee
 
 cd /home/jgibson2/projects/rsna_challenge
-python scripts/download_data.py --config configs/base.yaml
+OUT=/scratch/jgibson2/rsna_challenge/raw_staging
+if [ "${1:-}" = "--output-dir" ]; then OUT=$2; shift 2; fi
+python scripts/download_data.py --config configs/base.yaml --output-dir "$OUT" "$@"

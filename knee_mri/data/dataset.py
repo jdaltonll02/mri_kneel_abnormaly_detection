@@ -9,6 +9,7 @@ stacking would force a fixed (series, view) shape that doesn't exist here.
 The model's forward pass is what flattens slices across the whole batch for
 one backbone call; see models/fusion.py.
 """
+import json
 from pathlib import Path
 
 import numpy as np
@@ -23,9 +24,27 @@ from knee_mri.utils.logging import get_logger
 
 log = get_logger(__name__)
 
+CACHE_MANIFEST = "manifest.json"
+
+
+def cache_preprocessing_params(cfg):
+    """Everything that changes what series_to_array() produces. A slice cache
+    built with different values is stale -- StudyDataset refuses to use it."""
+    return {
+        "max_slices_per_series": int(cfg.slices.max_slices_per_series),
+        "image_size": int(cfg.slices.image_size),
+        "percentile_clip": [float(x) for x in cfg.slices.percentile_clip],
+        "slice_sort": "natural_v1",  # bump if dicom_io's slice ordering/subsampling changes
+    }
+
+
+def cache_series_path(cache_dir, study_id, series_id):
+    return Path(cache_dir) / str(study_id) / f"{series_id}.npy"
+
 
 class StudyDataset(Dataset):
-    def __init__(self, cfg, study_ids, labels_df=None, adapter_key_for_view_key=None, series_df=None):
+    def __init__(self, cfg, study_ids, labels_df=None, adapter_key_for_view_key=None, series_df=None,
+                 slice_cache_dir=None):
         """
         study_ids: list[str] of StudyInstanceUIDs to include (defines dataset order/length).
         labels_df: optional DataFrame indexed by StudyInstanceUID with gold label columns
@@ -34,6 +53,10 @@ class StudyDataset(Dataset):
             it's computed from series_df (pass a shared one across train/val to keep a
             consistent adapter vocabulary).
         series_df: output of view_routing.load_series_table.
+        slice_cache_dir: optional dir built by scripts/build_slice_cache.py. If
+            given, series load from its preprocessed .npy files instead of
+            decoding DICOMs (training/validation only -- inference, like the
+            Kaggle notebook, always decodes DICOMs).
         """
         self.cfg = cfg
         self.dicom_root = Path(cfg.paths.raw_dir) / cfg.paths.dicom_root
@@ -43,6 +66,24 @@ class StudyDataset(Dataset):
         self.mean = tuple(cfg.slices.imagenet_mean)
         self.std = tuple(cfg.slices.imagenet_std)
         self.labels = label_names(cfg)
+
+        self.slice_cache_dir = Path(slice_cache_dir) if slice_cache_dir else None
+        if self.slice_cache_dir is not None:
+            manifest_path = self.slice_cache_dir / CACHE_MANIFEST
+            if not manifest_path.exists():
+                raise FileNotFoundError(
+                    f"No {CACHE_MANIFEST} in {self.slice_cache_dir} -- build the cache with "
+                    f"scripts/build_slice_cache.py (slurm/build_cache.slurm), or disable training.use_slice_cache."
+                )
+            manifest = json.loads(manifest_path.read_text())
+            expected = cache_preprocessing_params(cfg)
+            if manifest.get("preprocessing") != expected:
+                raise ValueError(
+                    f"Slice cache at {self.slice_cache_dir} was built with preprocessing "
+                    f"{manifest.get('preprocessing')}, but the config needs {expected} -- rebuild it."
+                )
+            if not manifest.get("complete"):
+                raise ValueError(f"Slice cache at {self.slice_cache_dir} is incomplete -- finish building it first.")
 
         if adapter_key_for_view_key is None:
             adapter_key_for_view_key, _ = resolve_adapter_groups(series_df, cfg)
@@ -60,6 +101,12 @@ class StudyDataset(Dataset):
         return len(self.study_ids)
 
     def _load_series(self, study_id, series_id):
+        if self.slice_cache_dir is not None:
+            path = cache_series_path(self.slice_cache_dir, study_id, series_id)
+            if not path.exists():  # builder found no decodable slices for this series
+                return None
+            arr = torch.from_numpy(np.load(path))
+            return dicom_io.array_to_model_input(arr, self.mean, self.std)
         series_dir = self.dicom_root / study_id / series_id
         dicom_paths = sorted(series_dir.glob("*.dcm"))
         if not dicom_paths:
@@ -69,12 +116,8 @@ class StudyDataset(Dataset):
         if not raw_slices:
             log.warning("All slices in series %s/%s failed to decode -- skipping series", study_id, series_id)
             return None
-        lo, hi = dicom_io.compute_series_percentiles(raw_slices, *self.percentile_clip)
-        tensors = [
-            dicom_io.slice_to_tensor(dicom_io.normalize_slice(s, lo, hi), self.image_size, self.mean, self.std)
-            for s in raw_slices
-        ]
-        return torch.stack(tensors, dim=0)  # (n_slices, 3, H, W)
+        arr = dicom_io.series_to_array(raw_slices, self.image_size, self.percentile_clip)
+        return dicom_io.array_to_model_input(arr, self.mean, self.std)  # (n_slices, 3, H, W)
 
     def __getitem__(self, idx):
         study_id = self.study_ids[idx]

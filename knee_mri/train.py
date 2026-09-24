@@ -119,7 +119,11 @@ def main():
     adapter_map, freq = resolve_adapter_groups(series_df, cfg)
     adapter_keys = sorted(set(adapter_map.values()))
 
-    train_ds = StudyDataset(cfg, train_studies, labels_df=train_df, adapter_key_for_view_key=adapter_map, series_df=series_df)
+    # Preprocessed slices from /data (scripts/build_slice_cache.py) rather than
+    # decoding DICOMs every epoch; select() keeps older configs working.
+    slice_cache_dir = cfg.paths.slice_cache_dir if OmegaConf.select(cfg, "training.use_slice_cache", default=False) else None
+    train_ds = StudyDataset(cfg, train_studies, labels_df=train_df, adapter_key_for_view_key=adapter_map,
+                            series_df=series_df, slice_cache_dir=slice_cache_dir)
 
     if distributed:
         train_sampler = DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True, seed=cfg.seed)
@@ -138,7 +142,8 @@ def main():
     # set -- see module docstring for why.
     val_dl = None
     if is_main:
-        val_ds = StudyDataset(cfg, val_studies, labels_df=train_df, adapter_key_for_view_key=adapter_map, series_df=series_df)
+        val_ds = StudyDataset(cfg, val_studies, labels_df=train_df, adapter_key_for_view_key=adapter_map,
+                              series_df=series_df, slice_cache_dir=slice_cache_dir)
         val_dl = DataLoader(
             val_ds, batch_size=cfg.training.studies_per_batch, shuffle=False,
             collate_fn=collate_studies, num_workers=cfg.training.num_workers,
