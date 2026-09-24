@@ -10,6 +10,7 @@ OOMs the small (8GB) interactive dev allocation on this cluster.
 Usage: python scripts/smoke_test_model.py [--config configs/base.yaml]
 """
 import argparse
+import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -39,7 +40,13 @@ def main():
 
     cfg = load_config_with_overrides(args.config)
     synthetic_dir = Path(cfg.paths.synthetic_dir) / "smoke_test"
-    if not (synthetic_dir / "train.csv").exists():
+    train_csv = synthetic_dir / "train.csv"
+    if train_csv.exists() and not set(label_names(cfg)) <= set(pd.read_csv(train_csv, nrows=0).columns):
+        # A fixture generated under an older label schema (e.g. underscore names)
+        # would fail compute_label_alphas -- it's a generated fixture, rebuild it.
+        log.info("Synthetic fixture at %s predates the current label names -- regenerating", synthetic_dir)
+        shutil.rmtree(synthetic_dir)
+    if not train_csv.exists():
         log.info("No synthetic data at %s -- generating %d studies", synthetic_dir, args.n_studies)
         generate_synthetic_dataset(synthetic_dir, n_studies=args.n_studies, n_gold_labeled=args.n_studies)
     else:
