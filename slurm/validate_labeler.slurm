@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-o9-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
+#SBATCH --nodelist=babel-m5-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/validate_labeler_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/validate_labeler_%j.err
 #SBATCH --requeue          # preempt partition: requeue on preemption; the job resumes from its own checkpoint/cache

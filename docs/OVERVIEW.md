@@ -70,7 +70,7 @@ flowchart LR
         LB(["Leaderboard<br/>macro AUC + efficiency"])
     end
 
-    subgraph B["Babel cluster, babel-o9-24 /scratch"]
+    subgraph B["Babel cluster, babel-m5-24 /scratch"]
         DL["download_data.slurm"]
         RAW[("raw DICOMs + CSVs")]
         CACHE["build_cache.slurm"]
@@ -122,12 +122,12 @@ pinned to that node (see [DATA.md](DATA.md)).
   OA) cleared the F1 bar. The labeler now paces itself (20 requests/min) and
   retries on rate-limit errors, but hasn't been rerun since.
 - **The data must be rebuilt.** The `/data` slice cache disappeared, and
-  `/data` is nearly full. Data now lives on babel-o9-24's `/scratch`, and the
+  `/data` is nearly full. Data now lives on babel-m5-24's `/scratch`, and the
   download and cache rebuild are queued.
 
 ## Plan
 
-1. **Rebuild the data** on babel-o9-24 (`download_data.slurm`, then
+1. **Rebuild the data** on babel-m5-24 (`download_data.slurm`, then
    `build_cache.slurm`).
 2. **Rerun weak labeling** on all 4,407 reports and validate against the 58
    gold studies. This is the most important step: without it there is not
@@ -150,7 +150,7 @@ pinned to that node (see [DATA.md](DATA.md)).
 - **The condition definitions** in the LLM prompt
   (`weak_labels/llm_labeler.py` → `LABEL_DEFINITIONS`) were written for this
   project and haven't been checked against a clinical reference.
-- **`/scratch` is wiped on reboot.** If babel-o9-24 reboots, the data must be
+- **`/scratch` is wiped on reboot.** If babel-m5-24 reboots, the data must be
   rebuilt (about 2.5 h). Checkpoints and results are on `/data` and survive.
 - **Inference code drift.** The Kaggle notebook has its own copy of the model
   code. Any change to `knee_mri/` preprocessing or model code must be copied

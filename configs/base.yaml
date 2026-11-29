@@ -12,11 +12,11 @@ seed: 0
 paths:
   # Heavy artifacts live outside the repo. Overridable via KNEE_MRI_DATA_ROOT.
   #
-  # Since 2026-11-29 everything heavy lives on babel-o9-24's NODE-LOCAL
+  # Since 2026-11-29 everything heavy lives on babel-m5-24's NODE-LOCAL
   # /scratch: /data/user_data/jgibson2 is ~98% full, and the earlier /data
   # slice cache disappeared. /scratch is wiped on reboot (that's how the
   # first download was lost, 2026-09-18), so every job that reads data_root
-  # is pinned to babel-o9-24 (#SBATCH --nodelist in slurm/*.slurm) and the
+  # is pinned to babel-m5-24 (#SBATCH --nodelist in slurm/*.slurm) and the
   # whole thing is regenerable via download_data.slurm + build_cache.slurm.
   # Only the small, irreplaceable outputs (checkpoints, results) go to the
   # persistent cluster-wide /data (persist_root).

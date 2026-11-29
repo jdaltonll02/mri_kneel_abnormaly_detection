@@ -19,7 +19,7 @@ bash scripts/setup_env.sh          # creates the `rsna-knee` conda env
 conda activate rsna-knee
 ```
 
-Everything heavy lives outside this repo, on **babel-o9-24's node-local
+Everything heavy lives outside this repo, on **babel-m5-24's node-local
 `/scratch/jgibson2/rsna_challenge`**: raw DICOMs, CSVs, slice cache, weak
 labels, wandb. Every slurm job is pinned to that node (`--nodelist`).
 Checkpoints and results go to persistent
@@ -112,7 +112,7 @@ clutter the project.
 ## Getting the real data
 
 ```bash
-sbatch slurm/download_data.slurm                                       # -> babel-o9-24:/scratch (~2h)
+sbatch slurm/download_data.slurm                                       # -> babel-m5-24:/scratch (~2h)
 sbatch --dependency=afterok:<download job> slurm/build_cache.slurm     # -> slice cache on the same /scratch
 ```
 

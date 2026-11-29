@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
 #SBATCH --time=01:00:00
-#SBATCH --nodelist=babel-o9-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
+#SBATCH --nodelist=babel-m5-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/infer_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/infer_%j.err
 

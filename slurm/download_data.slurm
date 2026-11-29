@@ -5,8 +5,8 @@
 #SBATCH --qos=preempt_cpu_qos  # CPU-only QOS on the preempt partition -- no GPU needed for this job
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
-#SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-o9-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
+#SBATCH --time=03:00:00  # took 1h55m on 2026-09-24; short limit backfills sooner on busy nodes
+#SBATCH --nodelist=babel-m5-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.err
 
