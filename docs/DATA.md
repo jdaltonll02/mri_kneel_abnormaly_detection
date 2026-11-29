@@ -1,6 +1,26 @@
 # Data
 
-## Where the data lives (changed 2026-09-24)
+## Where the data lives (changed 2026-11-29)
+
+**Heavy data on babel-o9-24's node-local `/scratch`:** `paths.data_root` =
+`/scratch/jgibson2/rsna_challenge` holds the raw download (`raw_staging/`),
+the competition CSVs (`raw/`), the slice cache (`slice_cache/`),
+`processed/` (weak labels), `synthetic/` and wandb. Every slurm script pins
+`--nodelist=babel-o9-24`, because no other node can see this data.
+
+**Small, irreplaceable outputs on persistent `/data`:** `paths.persist_root` =
+`/data/user_data/jgibson2/rsna_challenge` holds `checkpoints/` and `results/`.
+
+**Why it changed:** `/data/user_data/jgibson2` is ~98% full (28GB free on
+2026-11-29), and the 75GB slice cache that used to live there was gone. o9-24
+was chosen for its 5.3TB of free `/scratch` and 8 L40S GPUs. **`/scratch` is
+wiped on reboot**, so if o9-24 reboots, rerun `download_data.slurm` and then
+`build_cache.slurm` (about 2.5h total). To move to another node, override
+`--nodelist` on every job and rebuild there.
+
+The section below describes the earlier (2026-09-24) layout, kept for history.
+
+## Previous layout (2026-09-24 to 2026-11-29)
 
 **Persistent, on `/data`, readable from any node:**
 `paths.data_root` = `/data/user_data/jgibson2/rsna_challenge` holds the

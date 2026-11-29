@@ -6,14 +6,14 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
 #SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-t9-20  # staging download goes to this node's /scratch; build_cache.slurm must run on the same node
+#SBATCH --nodelist=babel-o9-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/download_%j.err
 
 # Downloads the ~250GB competition archive via kagglehub into this node's
 # node-local /scratch (staging only -- ~650GB peak, too big for /data, and
 # wiped on reboot). Follow with slurm/build_cache.slurm on the SAME node to
-# build the persistent /data slice cache. Requires ~/.kaggle/kaggle.json.
+# build the slice cache in data_root (same node's /scratch). Requires ~/.kaggle/kaggle.json.
 #
 # Usage: sbatch slurm/download_data.slurm [--output-dir <staging dir>]
 set -euo pipefail

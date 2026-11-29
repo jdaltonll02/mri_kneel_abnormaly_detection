@@ -13,4 +13,5 @@ def test_label_names_flat_matches_groups():
 def test_paths_resolve_under_data_root():
     cfg = load_config(DEFAULT_CONFIG_PATH)
     assert cfg.paths.raw_dir.startswith(cfg.paths.data_root)
-    assert cfg.paths.checkpoint_dir.startswith(cfg.paths.data_root)
+    assert cfg.paths.checkpoint_dir.startswith(cfg.paths.persist_root)
+    assert cfg.paths.results_dir.startswith(cfg.paths.persist_root)

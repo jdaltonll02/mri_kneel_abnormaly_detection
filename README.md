@@ -7,7 +7,7 @@ encoder + per-view-type LoRA adapters + hierarchical attention pooling
 the competition's Efficiency Track (small trainable-param budget, fast
 inference, small checkpoint).
 
-See `docs/ARCHITECTURE.md` for the model design and `docs/DATA.md` for the
+See `docs/OVERVIEW.md` for the problem, motivation and plan, `docs/ARCHITECTURE.md` for the model design and `docs/DATA.md` for the
 expected data schema and flagged assumptions (the real Kaggle files weren't
 available when this repo was built -- confirm column names before trusting
 results on real data).
@@ -19,12 +19,13 @@ bash scripts/setup_env.sh          # creates the `rsna-knee` conda env
 conda activate rsna-knee
 ```
 
-Everything heavy lives outside this repo, under
-`/data/user_data/jgibson2/rsna_challenge/` (persistent, readable from any
-node; override with `KNEE_MRI_DATA_ROOT`): competition CSVs, the preprocessed
-slice cache training reads, checkpoints, results, wandb. The raw DICOM
-download is only staged temporarily on one node's `/scratch` to build that
-cache -- see `configs/base.yaml` -> `paths` and `docs/DATA.md`.
+Everything heavy lives outside this repo, on **babel-o9-24's node-local
+`/scratch/jgibson2/rsna_challenge`**: raw DICOMs, CSVs, slice cache, weak
+labels, wandb. Every slurm job is pinned to that node (`--nodelist`).
+Checkpoints and results go to persistent
+`/data/user_data/jgibson2/rsna_challenge` (`paths.persist_root`). `/scratch`
+is wiped on reboot; rebuild with the "Getting the real data" commands below.
+See `configs/base.yaml` -> `paths` and `docs/DATA.md`.
 
 This project runs on the CMU Babel SLURM cluster (account `en09`). The
 interactive dev session this repo was built in runs inside an 8GB/4-CPU
@@ -62,7 +63,7 @@ notebooks/submission.ipynb # inference via the knee_mri package, Kaggle-notebook
 kaggle_submission/         # the standalone Kaggle submission notebook (no internet, <=9h);
                            # knee_infer.py is its source of truth -- keep ports in sync
                            # with knee_mri/ whenever preprocessing/model code changes
-docs/ARCHITECTURE.md, docs/DATA.md
+docs/OVERVIEW.md, docs/ARCHITECTURE.md, docs/DATA.md
 ```
 
 ## Running each stage
@@ -111,8 +112,8 @@ clutter the project.
 ## Getting the real data
 
 ```bash
-sbatch slurm/download_data.slurm                                       # stage on babel-t9-20:/scratch
-sbatch --dependency=afterok:<download job> slurm/build_cache.slurm     # -> /data slice cache
+sbatch slurm/download_data.slurm                                       # -> babel-o9-24:/scratch (~2h)
+sbatch --dependency=afterok:<download job> slurm/build_cache.slurm     # -> slice cache on the same /scratch
 ```
 
 Node-local `/scratch` is wiped on reboot (that's how the first download was

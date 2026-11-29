@@ -6,13 +6,13 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=16G   # ~1GB per worker is plenty; t9-20 has little unallocated memory, bigger requests queue for days
 #SBATCH --time=08:00:00
-#SBATCH --nodelist=babel-t9-20  # must be the node whose /scratch holds the staged download (see download_data.slurm)
+#SBATCH --nodelist=babel-o9-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/build_cache_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/build_cache_%j.err
 #SBATCH --requeue          # resumable: already-built series are skipped
 #SBATCH --open-mode=append
 
-# Builds the persistent /data slice cache (cfg.paths.slice_cache_dir) and
+# Builds the slice cache (cfg.paths.slice_cache_dir) and
 # copies the competition CSVs to cfg.paths.raw_dir, from a raw download staged
 # on this node's /scratch. See scripts/build_slice_cache.py and docs/DATA.md.
 #

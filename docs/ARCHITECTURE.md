@@ -16,6 +16,61 @@ Study embedding (one per label group: ligament_meniscus / oa / fluid_inflammator
 Per-label logits
 ```
 
+### Diagram
+
+One study, end to end. The view types shown are the 6 that occur in the real
+`train_series.csv`; each gets its own LoRA adapter, and any other view type
+routes to a shared `other` adapter (see the routing section below). For
+brevity, only 3 of the 6 branches are drawn in full.
+
+```mermaid
+flowchart TB
+    subgraph IN["One study: a variable set of series, each a stack of 2D slices"]
+        direction LR
+        S1["Sagittal_1_1 series<br/>≤64 slices × 224²"]
+        S2["Coronal_0_0 series"]
+        S3["Axial_1_1 series"]
+        SX["… other view types<br/>Sagittal_0_0, Coronal_1_1, Axial_0_0"]
+    end
+
+    subgraph ENC["Slice encoder: frozen DINOv2-small (384-d), shared weights"]
+        direction LR
+        L1["+ LoRA adapter<br/>Sagittal_1_1"]
+        L2["+ LoRA adapter<br/>Coronal_0_0"]
+        L3["+ LoRA adapter<br/>Axial_1_1"]
+        LX["+ LoRA adapter<br/>per view type"]
+    end
+
+    S1 --> L1
+    S2 --> L2
+    S3 --> L3
+    SX --> LX
+
+    L1 -- "slice embeddings" --> P1["Attention pool over slices,<br/>then over series<br/>query: Sagittal_1_1"]
+    L2 -- "slice embeddings" --> P2["Attention pool<br/>query: Coronal_0_0"]
+    L3 -- "slice embeddings" --> P3["Attention pool<br/>query: Axial_1_1"]
+    LX -- "slice embeddings" --> PX["Attention pool<br/>per view type"]
+
+    P1 & P2 & P3 & PX -- "one embedding per view type present<br/>(missing views masked out)" --> V
+
+    subgraph V["View-type attention pool: one query per label group"]
+        direction LR
+        G1["ligament_meniscus<br/>study embedding"]
+        G2["oa<br/>study embedding"]
+        G3["fluid_inflammatory<br/>study embedding"]
+        G4["trauma<br/>study embedding"]
+    end
+
+    G1 --> H1["MLP head"] --> O1(["ACL, MCL,<br/>Medial / Lateral Meniscus"])
+    G2 --> H2["MLP head"] --> O2(["Medial / Lateral / PF OA"])
+    G3 --> H3["MLP head"] --> O3(["Effusion, Synovitis, Baker's"])
+    G4 --> H4["MLP head"] --> O4(["Contusion, Fracture"])
+```
+
+Trainable: the LoRA adapters, the attention-pool queries, and the group
+heads. About 2.1M parameters with 6 adapters, against a 5M budget. The
+DINOv2 weights stay frozen and are not stored in checkpoints.
+
 Code: `knee_mri/models/backbone.py` (slice encoder), `attention_pool.py` (the
 reusable pooling primitive), `fusion.py` (`KneeMRIModel`, orchestrates the
 whole hierarchy end to end in one `forward()`), `heads.py` (group MLPs).

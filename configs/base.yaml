@@ -10,22 +10,23 @@
 seed: 0
 
 paths:
-  # Heavy artifacts (raw DICOMs, processed caches, checkpoints, results, wandb)
-  # live outside the repo per project convention. Overridable via the
-  # KNEE_MRI_DATA_ROOT env var so the repo is portable across users/machines.
+  # Heavy artifacts live outside the repo. Overridable via KNEE_MRI_DATA_ROOT.
   #
-  # Persistent, cluster-wide NFS (/data/user_data). The raw DICOM download
-  # (~400GB extracted, ~650GB peak) does NOT live here -- it's staged on one
-  # node's /scratch just long enough for scripts/build_slice_cache.py to write
-  # the compact preprocessed cache below. Node-local /scratch is wiped on
-  # reboot: the first full download on babel-t9-20 was lost that way
-  # (2026-09-18). With the cache on /data, training can run on any node.
-  data_root: ${oc.env:KNEE_MRI_DATA_ROOT,/data/user_data/jgibson2/rsna_challenge}
+  # Since 2026-11-29 everything heavy lives on babel-o9-24's NODE-LOCAL
+  # /scratch: /data/user_data/jgibson2 is ~98% full, and the earlier /data
+  # slice cache disappeared. /scratch is wiped on reboot (that's how the
+  # first download was lost, 2026-09-18), so every job that reads data_root
+  # is pinned to babel-o9-24 (#SBATCH --nodelist in slurm/*.slurm) and the
+  # whole thing is regenerable via download_data.slurm + build_cache.slurm.
+  # Only the small, irreplaceable outputs (checkpoints, results) go to the
+  # persistent cluster-wide /data (persist_root).
+  data_root: ${oc.env:KNEE_MRI_DATA_ROOT,/scratch/jgibson2/rsna_challenge}
+  persist_root: ${oc.env:KNEE_MRI_PERSIST_ROOT,/data/user_data/jgibson2/rsna_challenge}
   raw_dir: ${paths.data_root}/raw               # competition CSVs (copied here by build_slice_cache.py); DICOMs only if present
   slice_cache_dir: ${paths.data_root}/slice_cache  # preprocessed float16 slices, see scripts/build_slice_cache.py
   processed_dir: ${paths.data_root}/processed    # cached slice embeddings, weak labels
-  checkpoint_dir: ${paths.data_root}/checkpoints
-  results_dir: ${paths.data_root}/results        # metrics, submissions, plots
+  checkpoint_dir: ${paths.persist_root}/checkpoints  # persistent: survives /scratch wipes
+  results_dir: ${paths.persist_root}/results        # metrics, submissions, plots (persistent)
   cache_dir: ${paths.data_root}/cache            # HF hub cache, embedding cache
   synthetic_dir: ${paths.data_root}/synthetic    # generated fake DICOM studies for testing
 
