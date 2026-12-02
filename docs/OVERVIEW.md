@@ -70,10 +70,10 @@ flowchart LR
         LB(["Leaderboard<br/>macro AUC + efficiency"])
     end
 
-    subgraph B["Babel cluster, babel-m5-24 /scratch"]
-        DL["download_data.slurm"]
+    subgraph B["Babel cluster (any node; data on /data)"]
+        DL["prepare_data.slurm<br/>download to /scratch"]
         RAW[("raw DICOMs + CSVs")]
-        CACHE["build_cache.slurm"]
+        CACHE["prepare_data.slurm<br/>build cache to /data"]
         SC[("slice cache<br/>~75 GB float16")]
         WL["weak_labels.slurm +<br/>validate_labeler.slurm"]
         LAB[("labels_with_weak.csv<br/>gold + weak")]
@@ -97,8 +97,9 @@ flowchart LR
 
 Training, labeling and local evaluation all run on the cluster through
 `slurm/*.slurm`. Only the final scored inference runs on Kaggle, because the
-test set is hidden. Heavy data sits on one node's `/scratch`, so every job is
-pinned to that node (see [DATA.md](DATA.md)).
+test set is hidden. The slice cache lives on cluster-wide `/data`, so jobs
+run on any node; the raw download only passes through some node's `/scratch`
+while the cache is built (see [DATA.md](DATA.md)).
 
 ## Status (2026-11-29)
 
@@ -121,14 +122,13 @@ pinned to that node (see [DATA.md](DATA.md)).
   reports to Vertex AI rate limits. Only 2 labels (Medial Meniscus, Medial
   OA) cleared the F1 bar. The labeler now paces itself (20 requests/min) and
   retries on rate-limit errors, but hasn't been rerun since.
-- **The data must be rebuilt.** The `/data` slice cache disappeared, and
-  `/data` is nearly full. Data now lives on babel-m5-24's `/scratch`, and the
-  download and cache rebuild are queued.
+- **The data must be rebuilt.** The `/data` slice cache disappeared.
+  `slurm/prepare_data.slurm` rebuilds it on any node with enough `/scratch`.
 
 ## Plan
 
-1. **Rebuild the data** on babel-m5-24 (`download_data.slurm`, then
-   `build_cache.slurm`).
+1. **Rebuild the data** (`sbatch slurm/prepare_data.slurm`, about 3 h once
+   it starts).
 2. **Rerun weak labeling** on all 4,407 reports and validate against the 58
    gold studies. This is the most important step: without it there is not
    enough labeled data.
@@ -150,8 +150,8 @@ pinned to that node (see [DATA.md](DATA.md)).
 - **The condition definitions** in the LLM prompt
   (`weak_labels/llm_labeler.py` → `LABEL_DEFINITIONS`) were written for this
   project and haven't been checked against a clinical reference.
-- **`/scratch` is wiped on reboot.** If babel-m5-24 reboots, the data must be
-  rebuilt (about 2.5 h). Checkpoints and results are on `/data` and survive.
+- **`/data` space is tight.** The 75 GB cache leaves about 23 GB free. If the
+  quota fills, request more storage or shrink the cache (uint8 + compression).
 - **Inference code drift.** The Kaggle notebook has its own copy of the model
   code. Any change to `knee_mri/` preprocessing or model code must be copied
   across, or the submission will silently mismatch the checkpoint.

@@ -1,35 +1,40 @@
 # Data
 
-## Where the data lives (changed 2026-11-29)
+## Where the data lives (changed 2026-11-30)
 
-**Heavy data on babel-m5-24's node-local `/scratch`:** `paths.data_root` =
-`/scratch/jgibson2/rsna_challenge` holds the raw download (`raw_staging/`),
-the competition CSVs (`raw/`), the slice cache (`slice_cache/`),
-`processed/` (weak labels), `synthetic/` and wandb. Every slurm script pins
-`--nodelist=babel-m5-24`, because no other node can see this data.
+**Everything durable is on persistent `/data`, readable from any node:**
+`paths.data_root` = `paths.persist_root` = `/data/user_data/jgibson2/rsna_challenge`
+holds the competition CSVs and the public test DICOMs (`raw/`), the slice
+cache (`slice_cache/`, ~75GB), `processed/` (weak labels), checkpoints,
+results and wandb. No slurm script pins a node.
 
-**Small, irreplaceable outputs on persistent `/data`:** `paths.persist_root` =
-`/data/user_data/jgibson2/rsna_challenge` holds `checkpoints/` and `results/`.
+**Only the raw download touches `/scratch`, and only temporarily.**
+`slurm/prepare_data.slurm` runs on whatever node SLURM picks:
 
-**Why it changed:** `/data/user_data/jgibson2` is ~98% full (28GB free on
-2026-11-29), and the 75GB slice cache that used to live there was gone. m5-24
-was chosen for its 5.2TB of free `/scratch`, 8 L40S GPUs and uptime (up since
-2026-11-01). babel-o9-24 was tried first but went into drain-for-reboot the
-same day, its second reboot in three days.
+1. It checks that node's `/scratch` for ~850GB free. The download peaks at
+   about 800GB, because kagglehub keeps the ~265GB archive next to the
+   extracted DICOMs. SLURM can't schedule on this (`TmpDisk=0` on Babel), so
+   if the node is short the job resubmits itself with
+   `--exclude=<that node>` and exits. It gives up after excluding 20 nodes.
+2. It downloads into `/scratch/jgibson2/rsna_challenge/staging_<jobid>`.
+3. It builds the slice cache into `/data` and copies the CSVs and the small
+   `test_series/` (3 public test studies, for `infer.slurm`) into `raw/`.
+4. It deletes the staging dir on exit, whether the job succeeded or failed.
 
-**Why not let SLURM pick any node:** the training data must be readable from
-whichever node a job lands on, and no shared filesystem has room for it:
-`/data/user_data/jgibson2` has 28GB free against the 75GB cache, and
-`/data/datasets` / `/data/group_data` aren't writable by this account. Unpinning
-needs either a bigger `/data` quota or a group allocation, or a smaller cache
-(e.g. uint8 + compression) that fits in what's left. **`/scratch` is
-wiped on reboot**, so if m5-24 reboots, rerun `download_data.slurm` and then
-`build_cache.slurm` (about 2.5h total). To move to another node, override
-`--nodelist` on every job and rebuild there.
+The cache build is resumable, so a rerun only re-pays the ~2.5h download + extraction.
 
-The section below describes the earlier (2026-09-24) layout, kept for history.
+**Why (2026-11-29 to 2026-11-30):** the earlier `/data` cache had vanished
+and `/data` looked too full (28GB free), so data briefly moved to one node's
+`/scratch` with every job pinned there. Finding a node didn't work: the first
+pick (babel-o9-24) went into drain-for-reboot the same day, and the job
+pinned to the second (babel-m5-24) sat in the queue for ~23 hours.
+On 2026-11-30, `/data` had 98GB free, enough for the 75GB cache, so data
+moved back to `/data`. **Watch the margin:** with the cache built, about 23GB
+is left for checkpoints, wandb and other projects. If the quota fills again,
+the options are a quota or group allocation request, or a smaller cache
+(uint8 + compression).
 
-## Previous layout (2026-09-24 to 2026-11-29)
+## Previous layout (2026-09-24 to 2026-11-29; same idea, two separate pinned jobs)
 
 **Persistent, on `/data`, readable from any node:**
 `paths.data_root` = `/data/user_data/jgibson2/rsna_challenge` holds the

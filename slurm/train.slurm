@@ -7,7 +7,6 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
-#SBATCH --nodelist=babel-m5-24  # data_root lives on THIS node's /scratch (configs/base.yaml); override with sbatch --nodelist only after rebuilding the data there
 #SBATCH --output=/home/jgibson2/projects/rsna_challenge/slurm/logs/train_%j.out
 #SBATCH --error=/home/jgibson2/projects/rsna_challenge/slurm/logs/train_%j.err
 #SBATCH --requeue          # preempt partition: requeue on preemption; the job resumes from its own checkpoint/cache
@@ -27,7 +26,7 @@ conda activate rsna-knee
 export PYTHONUNBUFFERED=1  # stream logs live; block-buffered otherwise under SLURM
 
 export HF_HOME=/data/user_data/jgibson2/huggingface
-export WANDB_DIR=/scratch/jgibson2/rsna_challenge/wandb
+export WANDB_DIR=/data/user_data/jgibson2/rsna_challenge/wandb
 
 # SLURM_GPUS_ON_NODE reflects however many GPUs --gres=gpu:N actually
 # allocated on this node; nvidia-smi is a fallback if that var isn't set.

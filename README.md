@@ -19,13 +19,12 @@ bash scripts/setup_env.sh          # creates the `rsna-knee` conda env
 conda activate rsna-knee
 ```
 
-Everything heavy lives outside this repo, on **babel-m5-24's node-local
-`/scratch/jgibson2/rsna_challenge`**: raw DICOMs, CSVs, slice cache, weak
-labels, wandb. Every slurm job is pinned to that node (`--nodelist`).
-Checkpoints and results go to persistent
-`/data/user_data/jgibson2/rsna_challenge` (`paths.persist_root`). `/scratch`
-is wiped on reboot; rebuild with the "Getting the real data" commands below.
-See `configs/base.yaml` -> `paths` and `docs/DATA.md`.
+Everything heavy lives outside this repo, under
+`/data/user_data/jgibson2/rsna_challenge/` (persistent and readable from any
+node, so no job is pinned to a node): competition CSVs, the preprocessed
+slice cache training reads, checkpoints, results, wandb. The raw DICOM
+download is only staged temporarily on some node's `/scratch` while the
+cache is built. See `configs/base.yaml` -> `paths` and `docs/DATA.md`.
 
 This project runs on the CMU Babel SLURM cluster (account `en09`). The
 interactive dev session this repo was built in runs inside an 8GB/4-CPU
@@ -112,12 +111,14 @@ clutter the project.
 ## Getting the real data
 
 ```bash
-sbatch slurm/download_data.slurm                                       # -> babel-m5-24:/scratch (~2h)
-sbatch --dependency=afterok:<download job> slurm/build_cache.slurm     # -> slice cache on the same /scratch
+sbatch slurm/prepare_data.slurm    # any node: download -> /scratch staging -> /data slice cache (~3h)
 ```
 
-Node-local `/scratch` is wiped on reboot (that's how the first download was
-lost, 2026-09-18), so nothing that matters lives there -- training reads the
+SLURM can't schedule on free `/scratch` space, so `prepare_data.slurm` checks
+for ~850GB itself and, if the node is short, resubmits itself with that node
+excluded. It deletes its `/scratch` staging when it finishes. Node-local
+`/scratch` is wiped on reboot (that's how the first download was lost,
+2026-09-18), so nothing that matters lives there -- training reads the
 `/data` slice cache and runs on any node. See `docs/DATA.md`. Every job needs
 an explicit `--qos` (the slurm scripts set it).
 
